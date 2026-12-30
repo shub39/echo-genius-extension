@@ -119,7 +119,7 @@ val genius = extension {
             )
             val parsed: SearchResponse = json.decodeFromString(responseBody)
             val hits = parsed.response.hits
-            val items = hits.map {
+            val items = hits.distinctBy { it.result.id }.map {
                 Lyrics(
                     id = it.result.id.toString(),
                     title = it.result.title,
@@ -192,7 +192,7 @@ val genius = extension {
                 )
             }
         }
-        return lyricsList
+        return lyricsList.distinctBy { it.id }
     }
 
     fun formatLyricsWithStoryAndCredits(
