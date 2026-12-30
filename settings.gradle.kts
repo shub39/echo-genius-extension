@@ -1,21 +1,17 @@
 pluginManagement {
     repositories {
-        google()
-        mavenCentral()
         gradlePluginPortal()
-    }
-}
-
-@Suppress("UnstableApiUsage")
-dependencyResolutionManagement {
-    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-    repositories {
-        google()
         mavenCentral()
-        maven { url = uri("https://jitpack.io") }
+        google()
     }
 }
 
-rootProject.name = "Echo Genius Extension"
-include(":app")
-include(":ext")
+dependencyResolutionManagement {
+    @Suppress("UnstableApiUsage")
+    repositories {
+        mavenCentral()
+        google()
+    }
+}
+
+rootProject.name = "echo-genius-extension"

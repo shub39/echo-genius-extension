@@ -1,80 +1,66 @@
-name: nightly
-
+name: Build and Release
 on:
+  pull_request:
   push:
     branches:
       - main
-
+    tags:
+      - "v*"
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup JDK 17
-        uses: actions/setup-java@v4
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Setup JDK 21
+        uses: actions/setup-java@v5
         with:
-          distribution: 'zulu'
-          java-version: 17
-          cache: 'gradle'
-
-      - name: Cook Variables from gradle.properties
-        run : |
-          name=$(grep '^extName=' gradle.properties | cut -d'=' -f2)
-          echo "NAME=$name Extension" >> $GITHUB_ENV
-          id=$(grep '^extId=' gradle.properties | cut -d'=' -f2)
-          echo "TAG=$id" >> $GITHUB_ENV
-
-      - name: Make Environment
-        run: |
-          version=$( echo ${{ github.event.head_commit.id }} | cut -c1-7 )
-          echo "VERSION=v$version" >> $GITHUB_ENV
-          echo -e "## ${{ env.NAME }}\n${{ github.event.head_commit.message }}" > commit.txt
-          echo "APP_PATH=app/build/${{ env.TAG }}-$version.eapk" >> $GITHUB_ENV
-          echo "${{ secrets.KEYSTORE_B64 }}" | base64 -d > $GITHUB_WORKSPACE/signing-key.jks
-          chmod +x ./gradlew
-
-      - name: Build with Gradle
-        run: |
-          ./gradlew assembleDebug \
-          -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/signing-key.jks \
-          -Pandroid.injected.signing.store.password=${{ secrets.PASSWORD }} \
-          -Pandroid.injected.signing.key.alias=key0 \
-          -Pandroid.injected.signing.key.password=${{ secrets.PASSWORD }}
-          
-          cp app/build/outputs/apk/debug/app-debug.apk ${{ env.APP_PATH }}
-
-      - name: Upload APK
+          distribution: temurin
+          java-version: 21
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Run checks, tests, and package .ewasm
+        run: ./gradlew --no-daemon wasmWasiWasmtimeTest echoCheck echoPackage
+      - name: Upload .ewasm package artifact
         uses: actions/upload-artifact@v4
         with:
-          path: ${{ env.APP_PATH }}
-
-      - name: Create Release
+          name: echo-extension-package
+          path: build/echo/*.ewasm
+          if-no-files-found: error
+      - name: Prepare release metadata
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="$GITHUB_REF_NAME"
+            title="Release $tag"
+            make_latest="true"
+            is_prerelease="false"
+          else
+            short_sha="${GITHUB_SHA::7}"
+            tag="nightly-$short_sha"
+            title="Nightly $short_sha"
+            make_latest="false"
+            is_prerelease="true"
+          fi
+          echo "RELEASE_TAG=$tag" >> "$GITHUB_ENV"
+          echo "RELEASE_TITLE=$title" >> "$GITHUB_ENV"
+          echo "MAKE_LATEST=$make_latest" >> "$GITHUB_ENV"
+          echo "IS_PRERELEASE=$is_prerelease" >> "$GITHUB_ENV"
+          printf '## %s\n\n%s\n' "$title" "$GITHUB_EVENT_HEAD_COMMIT_MESSAGE" > release-notes.txt
+        env:
+          GITHUB_EVENT_HEAD_COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
         uses: softprops/action-gh-release@v2
         with:
-          make_latest: true
-          tag_name: ${{ env.VERSION }}
-          body_path: commit.txt
-          name: ${{ env.VERSION }}
-          files: ${{ env.APP_PATH }}
-
-      - name: Delete Old Releases
-        uses: sgpublic/delete-release-action@master
-        with:
-          release-drop: true
-          release-keep-count: 3
-          release-drop-tag: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Upload APK to Discord
-        shell: bash
-        env:
-          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
-        run: |
-          commit=$(jq -Rsa . <<< "${{ github.event.head_commit.message }}"  | tail -c +2 | head -c -2)
-          message=$(echo "@everyone **${{ env.VERSION }}**\n$commit")
-          curl -F "payload_json={\"content\":\"${message}\"}" \
-          -F "file=@${{ env.APP_PATH }}" \
-          ${{ env.WEBHOOK }}
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: release-notes.txt
+          make_latest: ${{ env.MAKE_LATEST }}
+          prerelease: ${{ env.IS_PRERELEASE }}
+          files: build/echo/*.ewasm
